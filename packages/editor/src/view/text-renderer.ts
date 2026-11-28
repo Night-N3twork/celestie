@@ -2,7 +2,6 @@ import { defaultViewOptions, type EditorOptions } from "../api/editor-options";
 import type { InlayHint, Token } from "../api/languages";
 import type { Disposable, Position, TextSelection } from "../api/types";
 import type { SyntaxPalette } from "../features/clipboard-payload";
-import { columnBoundary } from "../features/column-selection";
 import type { VisibleDecoration } from "../features/decorations";
 import type { SearchMatch } from "../features/search";
 import {
@@ -15,6 +14,7 @@ import {
 import { mergeTokenLayers, validateTokens } from "../languages/token-spans";
 import type { TextModel } from "../model/text-model";
 import { editorPerformance } from "../performance/limits";
+import { columnPoint } from "./column-geometry";
 import { injectedText } from "./injected-text";
 import "../styles/editor.css";
 import type { BracketGuide } from "./bracket-guides";
@@ -624,18 +624,17 @@ export class TextRenderer implements Disposable {
 				: selection.end,
 		);
 		if (!selection.columns) return this.point(position, selection.affinity);
-		const boundary = columnBoundary(
+		return columnPoint(
+			position.line,
 			this.model.getLineContent(position.line),
 			selection.direction === "backward"
 				? selection.columns.start
 				: selection.columns.end,
 			this.options.tabSize,
-		);
-		const point = this.point(
-			{ line: position.line, column: boundary.offset + 1 },
+			this.columnWidth,
+			(point, affinity) => this.point(point, affinity),
 			selection.affinity,
 		);
-		return { ...point, x: point.x + boundary.inset * this.columnWidth };
 	}
 	hitAffinity(offset: number, clientX: number): "before" | "after" {
 		return this.geometry.hitAffinity(

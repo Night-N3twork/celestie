@@ -10,11 +10,34 @@ export interface SearchMatch {
 	readonly groups?: Readonly<Record<string, string | undefined>>;
 }
 
+export interface SearchScope {
+	readonly from: number;
+	readonly to: number;
+}
+
 export interface SearchOptions {
 	readonly matchCase?: boolean;
 	readonly wholeWord?: boolean;
-	readonly scope?: { readonly from: number; readonly to: number };
+	readonly scope?: SearchScope;
+	readonly scopes?: readonly SearchScope[];
 	readonly wordPattern?: RegExp;
+}
+
+export function mergeSearchScopes(
+	scopes: readonly SearchScope[],
+): SearchScope[] {
+	const ordered = [...scopes].sort((a, b) => a.from - b.from || a.to - b.to);
+	const result: SearchScope[] = [];
+	for (const scope of ordered) {
+		const previous = result.at(-1);
+		if (previous && scope.from <= previous.to) {
+			result[result.length - 1] = {
+				from: previous.from,
+				to: Math.max(previous.to, scope.to),
+			};
+		} else result.push(scope);
+	}
+	return result;
 }
 
 export function findLiteralMatches(
@@ -44,48 +67,63 @@ export function findPatternMatches(
 	const buffer = new TextBuffer(text);
 	const matches: SearchMatch[] = [];
 	let payloadSize = 0;
-	const scope = options.scope ?? { from: 0, to: text.length };
-	pattern.lastIndex = scope.from;
+	const scopes = options.scopes
+		? mergeSearchScopes(options.scopes)
+		: [options.scope ?? { from: 0, to: text.length }];
+	const advance = (from: number) =>
+		from + ((text.codePointAt(from) ?? 0) > 0xffff ? 2 : 1);
 	let truncated = false;
-	for (let hit = pattern.exec(text); hit; hit = pattern.exec(text)) {
-		const from = hit.index;
-		const to = from + hit[0].length;
-		if (from === to)
-			pattern.lastIndex =
-				from + ((text.codePointAt(from) ?? 0) > 0xffff ? 2 : 1);
-		if (from < scope.from) continue;
-		if (to > scope.to) break;
-		if (
-			options.wholeWord &&
-			!isWholeWord(text, from, to, options.wordPattern)
-		)
-			continue;
-		payloadSize += hit.reduce(
-			(size, value) => size + (value?.length ?? 0),
-			0,
-		);
-		if (matches.length >= limit || (capture && payloadSize > 2000000)) {
-			truncated = true;
-			break;
+	let hit: RegExpExecArray | null | undefined;
+	scan: for (const scope of scopes) {
+		if (!hit || hit.index < scope.from) {
+			pattern.lastIndex = scope.from;
+			hit = pattern.exec(text);
 		}
-		const start = buffer.getPositionAt(from);
-		const end = buffer.getPositionAt(to);
-		matches.push({
-			from,
-			to,
-			...(capture
-				? {
-						captures: hit.slice(1),
-						...(hit.groups ? { groups: { ...hit.groups } } : {}),
+		while (hit && hit.index <= scope.to) {
+			const from = hit.index;
+			const to = from + hit[0].length;
+			if (from < scope.from || to > scope.to) {
+				pattern.lastIndex = advance(from);
+			} else {
+				if (from === to) pattern.lastIndex = advance(from);
+				if (
+					!options.wholeWord ||
+					isWholeWord(text, from, to, options.wordPattern)
+				) {
+					if (capture)
+						payloadSize += hit.reduce(
+							(size, value) => size + (value?.length ?? 0),
+							0,
+						);
+					if (matches.length >= limit || payloadSize > 2000000) {
+						truncated = true;
+						break scan;
 					}
-				: {}),
-			range: {
-				startLine: start.line,
-				startColumn: start.column,
-				endLine: end.line,
-				endColumn: end.column,
-			},
-		});
+					const start = buffer.getPositionAt(from);
+					const end = buffer.getPositionAt(to);
+					matches.push({
+						from,
+						to,
+						...(capture
+							? {
+									captures: hit.slice(1),
+									...(hit.groups
+										? { groups: { ...hit.groups } }
+										: {}),
+								}
+							: {}),
+						range: {
+							startLine: start.line,
+							startColumn: start.column,
+							endLine: end.line,
+							endColumn: end.column,
+						},
+					});
+				}
+			}
+			hit = pattern.exec(text);
+		}
+		if (!hit) break;
 	}
 	return { matches, truncated };
 }

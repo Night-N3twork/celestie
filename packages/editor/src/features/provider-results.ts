@@ -1,3 +1,5 @@
+export const providerResultLimit = 100000;
+
 function object(value: unknown): value is Record<string, unknown> {
 	return !!value && typeof value === "object";
 }
@@ -12,7 +14,11 @@ function range(value: unknown, length = Number.MAX_SAFE_INTEGER): boolean {
 	);
 }
 function list(value: unknown, valid: (value: unknown) => boolean): boolean {
-	return Array.isArray(value) && value.length <= 100000 && value.every(valid);
+	return (
+		Array.isArray(value) &&
+		value.length <= providerResultLimit &&
+		value.every(valid)
+	);
 }
 function edit(value: unknown): boolean {
 	return (
@@ -44,6 +50,7 @@ export function validateProviderResult(
 	method: string,
 	value: unknown,
 	length: number,
+	release = (result: unknown) => releaseProviderResult(method, result),
 ): void {
 	const location = (item: unknown) =>
 		range(item) && object(item) && typeof item.uri === "string";
@@ -125,6 +132,40 @@ export function validateProviderResult(
 		case "links":
 			valid = list(value, (item) => range(item, length));
 			break;
+		case "diagnostics":
+			valid = list(
+				value,
+				(item) =>
+					object(item) &&
+					range(item, length) &&
+					typeof item.message === "string" &&
+					(item.severity === "error" ||
+						item.severity === "warning" ||
+						item.severity === "info"),
+			);
+			break;
+		case "documentColors":
+			valid = list(
+				value,
+				(item) =>
+					object(item) &&
+					range(item, length) &&
+					typeof item.color === "string",
+			);
+			break;
+		case "inlayHints":
+		case "codeLenses":
+			valid = list(
+				value,
+				(item) =>
+					object(item) &&
+					Number.isSafeInteger(item.offset) &&
+					Number(item.offset) >= 0 &&
+					Number(item.offset) <= length &&
+					typeof item[method === "codeLenses" ? "label" : "text"] ===
+						"string",
+			);
+			break;
 		case "linkedEditing":
 			valid =
 				value === null ||
@@ -146,7 +187,9 @@ export function validateProviderResult(
 					(item) =>
 						range(item, length) &&
 						object(item) &&
-						typeof item.insertText === "string",
+						typeof item.insertText === "string" &&
+						(item.additionalEdits === undefined ||
+							list(item.additionalEdits, edit)),
 				) &&
 				(Array.isArray(value) ||
 					(object(value) && typeof value.dispose === "function"));
@@ -154,11 +197,11 @@ export function validateProviderResult(
 		}
 	}
 	if (!valid) {
-		releaseLate(method, value);
+		release(value);
 		throw new TypeError(`Invalid ${method} provider result.`);
 	}
 }
-function releaseLate(method: string, value: unknown): void {
+export function releaseProviderResult(method: string, value: unknown): void {
 	if (
 		method === "inlineCompletions" &&
 		object(value) &&
@@ -174,6 +217,7 @@ export function awaitProviderResult(
 	request: Promise<unknown>,
 	signal: AbortSignal,
 	method: string,
+	release = (value: unknown) => releaseProviderResult(method, value),
 ): Promise<unknown> {
 	return new Promise((resolve, reject) => {
 		let settled = false;
@@ -188,7 +232,7 @@ export function awaitProviderResult(
 		request.then(
 			(value) => {
 				if (settled) {
-					releaseLate(method, value);
+					release(value);
 					return;
 				}
 				settled = true;

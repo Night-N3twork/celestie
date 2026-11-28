@@ -67,6 +67,7 @@ export function registerEverydayShortcuts(
 	shortcuts: KeyboardShortcuts,
 	execute: (id: string) => void,
 	mac: boolean,
+	completionVisible: () => boolean,
 ): Disposable {
 	const bindings: KeyboardShortcut[] = [];
 	const bind = (
@@ -75,7 +76,7 @@ export function registerEverydayShortcuts(
 		modifiers: Partial<
 			Pick<
 				KeyboardShortcut,
-				"primary" | "ctrl" | "meta" | "alt" | "shift" | "chord"
+				"primary" | "ctrl" | "meta" | "alt" | "shift" | "chord" | "when"
 			>
 		> = {},
 	) =>
@@ -86,6 +87,10 @@ export function registerEverydayShortcuts(
 			run: () => execute(id),
 		});
 	bind("language.complete", " ", { ctrl: true });
+	bind("language.toggleCompletionDetails", "ArrowRight", {
+		alt: true,
+		when: completionVisible,
+	});
 	bind("language.hover", "k", {
 		primary: true,
 		chord: [{ key: "i", primary: true }],
@@ -157,6 +162,11 @@ export function registerEverydayShortcuts(
 	bind("editor.action.smartSelect.expand", "ArrowRight", {
 		alt: true,
 		shift: true,
+	});
+	bind("language.focusCompletionDetails", "ArrowRight", {
+		alt: true,
+		shift: true,
+		when: completionVisible,
 	});
 	bind("editor.action.smartSelect.shrink", "ArrowLeft", {
 		alt: true,

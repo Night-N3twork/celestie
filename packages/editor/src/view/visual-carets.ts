@@ -22,7 +22,7 @@ export function visualCarets(
 		let rtl =
 			hasRightToLeft(unit.segment) && !/^\p{N}+$/u.test(unit.segment);
 		if (
-			!/[\p{L}\p{N}]/u.test(unit.segment) &&
+			Math.abs(a - b) > 0.1 &&
 			a >= rect.left - 0.5 &&
 			a <= rect.right + 0.5 &&
 			b >= rect.left - 0.5 &&

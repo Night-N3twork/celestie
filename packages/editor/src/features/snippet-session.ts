@@ -41,7 +41,11 @@ interface Host {
 		plan: MultiEditingPlan,
 		extras: readonly LanguageEdit[],
 	): MultiEditingPlan;
-	offerChoices(values: readonly string[]): void;
+	offerChoices(
+		values: readonly string[],
+		selected: string,
+		accept: (text: string) => void,
+	): void;
 }
 export class SnippetSession implements Disposable {
 	private frames: SnippetFrame[] = [];
@@ -419,8 +423,64 @@ export class SnippetSession implements Disposable {
 			this.frames.pop();
 			this.disposeFrame(frame);
 			if (!this.frames.length) this.clear();
-		} else if (stop.choices?.length) this.host.offerChoices(stop.choices);
+		} else this.showChoices();
 		return true;
+	}
+	showChoices(): void {
+		const frame = this.frame;
+		if (!frame) return;
+		const stop = frame.stops[frame.index];
+		if (
+			!stop?.choices?.length ||
+			!this.host.canEdit() ||
+			this.host.isComposing()
+		)
+			return;
+		const primary = this.host.getSelection();
+		const source = this.host.text();
+		const ranges = stop.ranges.flatMap(({ tracked }) => {
+			const range = this.offsets(tracked);
+			return range ? [range] : [];
+		});
+		const current = ranges.find(
+			({ from, to }) => primary.start >= from && primary.end <= to,
+		);
+		if (!current) return;
+		this.host.offerChoices(
+			stop.choices,
+			source.slice(current.from, current.to),
+			(text) => {
+				if (
+					this.frame !== frame ||
+					frame.stops[frame.index] !== stop ||
+					!this.host.canEdit() ||
+					ranges.every(
+						({ from, to }) => source.slice(from, to) === text,
+					)
+				)
+					return;
+				const plan = combinePlans(
+					ranges.map(({ from, to }) =>
+						replacementPlan(
+							{ start: from, end: to, direction: "forward" },
+							text,
+							source,
+							this.host.options().tabSize,
+						),
+					),
+					source.length,
+				);
+				const group = this.beforeEdit(plan);
+				if (!group) return;
+				let applied = false;
+				try {
+					this.host.applyMultiPlan(plan, group);
+					applied = true;
+				} finally {
+					this.afterEdit(applied);
+				}
+			},
+		);
 	}
 	selectionChanged(): void {
 		if (this.busy || !this.frame) return;

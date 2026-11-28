@@ -3,7 +3,10 @@ import type { TextCommand } from "./editing-commands";
 import { registerEverydayShortcuts } from "./keyboard-shortcuts";
 import type { LineCommand } from "./line-commands";
 
-export function registerEditorActions(view: EditorView): void {
+export function registerEditorActions(
+	view: EditorView,
+	completionVisible: () => boolean,
+): void {
 	for (const [id, label, shortcut] of [
 		["complete", "Trigger Suggestions", "Ctrl+Space"],
 		["hints", "Show Inlay Hints", ""],
@@ -27,6 +30,14 @@ export function registerEditorActions(view: EditorView): void {
 		["inlinePrevious", "Previous Inline Suggestion", "Alt+["],
 		["acceptInline", "Accept Inline Suggestion", ""],
 		["acceptInlineWord", "Accept Inline Suggestion Word", ""],
+		["acceptInlineLine", "Accept Inline Suggestion Line", ""],
+		["toggleCompletionDetails", "Toggle Suggestion Details", "Alt+Right"],
+		[
+			"focusCompletionDetails",
+			"Focus Suggestion Details",
+			"Alt+Shift+Right",
+		],
+		["snippetChoices", "Show Snippet Choices", ""],
 		["references", "Find References", "Shift+F12"],
 		["symbols", "Go to Symbol", "Ctrl+Shift+O"],
 		["rename", "Rename Symbol", "F2"],
@@ -47,6 +58,11 @@ export function registerEditorActions(view: EditorView): void {
 				!!view.getModel() &&
 				!view.isComposing &&
 				(![
+					"toggleCompletionDetails",
+					"focusCompletionDetails",
+				].includes(id) ||
+					completionVisible()) &&
+				(![
 					"rename",
 					"format",
 					"formatSelection",
@@ -57,6 +73,8 @@ export function registerEditorActions(view: EditorView): void {
 					"snippet",
 					"acceptInline",
 					"acceptInlineWord",
+					"acceptInlineLine",
+					"snippetChoices",
 					"color",
 				].includes(id) ||
 					!view.getOptions().readOnly),
@@ -572,5 +590,6 @@ export function registerEditorActions(view: EditorView): void {
 			void view.executeCommand(id);
 		},
 		mac,
+		completionVisible,
 	);
 }

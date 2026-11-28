@@ -156,24 +156,23 @@ export class TextGeometry {
 		offset: number,
 		after = false,
 	): [Node, number] {
-		for (let i = 0; i < row.nodes.length; i++) {
-			const end = row.ends[i] ?? 0,
-				node = row.nodes[i];
+		let low = 0;
+		let high = row.ends.length;
+		while (low < high) {
+			const mid = Math.floor((low + high) / 2);
+			const end = row.ends[mid] ?? 0;
 			if (
-				node &&
-				(offset < end ||
-					(offset === end && (!after || i === row.nodes.length - 1)))
+				offset < end ||
+				(offset === end && (!after || mid === row.ends.length - 1))
 			)
-				return [
-					node,
-					Math.max(
-						0,
-						offset -
-							(i
-								? (row.ends[i - 1] ?? row.row.from)
-								: row.row.from),
-					),
-				];
+				high = mid;
+			else low = mid + 1;
+		}
+		const node = row.nodes[low];
+		if (node) {
+			const start =
+				low > 0 ? (row.ends[low - 1] ?? row.row.from) : row.row.from;
+			return [node, Math.max(0, offset - start)];
 		}
 		return [row.element, row.element.childNodes.length];
 	}

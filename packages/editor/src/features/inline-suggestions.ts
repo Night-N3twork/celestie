@@ -6,6 +6,7 @@ import type { LanguageContext } from "../api/languages";
 import { validOffsetRange } from "./document-contributions";
 import type { LanguageFeatureHost } from "./language-host";
 import type { LanguagePopup } from "./language-popup";
+import { releaseProviderResult } from "./provider-results";
 
 export class InlineSuggestions {
 	private items: readonly InlineCompletion[] = [];
@@ -26,18 +27,18 @@ export class InlineSuggestions {
 		version: number,
 		result: readonly InlineCompletion[] | InlineCompletionList,
 	): void {
-		this.clear();
-		const items = "items" in result ? result.items : result;
-		if ("items" in result) this.release = () => result.dispose();
 		if (
 			context.signal.aborted ||
 			this.host.model() !== context.model ||
 			context.model.getVersionId() !== version ||
 			this.host.selection().end !== context.offset
 		) {
-			this.clear();
+			releaseProviderResult("inlineCompletions", result);
 			return;
 		}
+		this.clear();
+		const items = "items" in result ? result.items : result;
+		if ("items" in result) this.release = () => result.dispose();
 		this.items = items.filter(
 			(item) =>
 				validOffsetRange(item, context.text.length) &&
@@ -77,7 +78,7 @@ export class InlineSuggestions {
 			`Inline suggestion ${this.index + 1} of ${this.items.length}`,
 		);
 	}
-	accept(partial = false): void {
+	accept(part: "word" | "line" | "all" = "all"): void {
 		const context = this.context,
 			item = this.items[this.index],
 			selection = this.host.selection();
@@ -96,18 +97,26 @@ export class InlineSuggestions {
 		}
 		const tail = item.insertText.slice(this.offset - item.from);
 		if (
-			partial &&
+			part !== "all" &&
 			item.to === this.offset &&
 			!item.additionalEdits?.length
 		) {
-			const part = tail.match(/^\s*[^\s]+[\t ]*/u)?.[0] ?? tail;
+			const accepted =
+				part === "word"
+					? (tail.match(/^\s*[^\s]+[\t ]*/u)?.[0] ?? tail)
+					: tail.slice(
+							0,
+							tail.indexOf("\n") < 0
+								? tail.length
+								: tail.indexOf("\n") + 1,
+						);
 			this.host.accept({
 				label: item.label ?? "Inline suggestion",
 				from: this.offset,
 				to: this.offset,
-				insertText: part,
+				insertText: accepted,
 			});
-			const remaining = tail.slice(part.length);
+			const remaining = tail.slice(accepted.length);
 			if (remaining) {
 				this.items = [
 					{
@@ -121,6 +130,7 @@ export class InlineSuggestions {
 				this.version = context.model.getVersionId();
 				this.context = {
 					...context,
+					signal: new AbortController().signal,
 					text: context.model.getValue({ eol: "\n" }),
 					offset: this.offset,
 				};

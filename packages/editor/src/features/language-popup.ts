@@ -15,6 +15,8 @@ interface Host
 	> {
 	onClose(clearInline: boolean): void;
 }
+const choicePageSize = 100;
+
 export class LanguagePopup implements Disposable {
 	readonly widget: HTMLDivElement;
 	readonly ghost: HTMLDivElement;
@@ -26,6 +28,8 @@ export class LanguagePopup implements Disposable {
 	private readonly resize: ResizeObserver;
 	private disposed = false;
 	private readonly contentResources: Disposable[] = [];
+	private choicePage = 0;
+	private renderChoices: (() => void) | undefined;
 	ownContent(value: Disposable): void {
 		if (this.disposed || this.widget.hidden) value.dispose();
 		else this.contentResources.push(value);
@@ -55,22 +59,30 @@ export class LanguagePopup implements Disposable {
 		input.setAttribute("aria-haspopup", "listbox");
 	}
 	updateSelection(): void {
+		const index = this.index - this.choicePage;
+		if (this.index >= 0 && (index < 0 || index >= choicePageSize))
+			this.renderChoices?.();
+		const activeIndex = this.index - this.choicePage;
 		const options =
 			this.widget.querySelectorAll<HTMLElement>('[role="option"]');
 		options.forEach((option, index) => {
-			option.setAttribute("aria-selected", String(index === this.index));
+			option.setAttribute("aria-selected", String(index === activeIndex));
 		});
-		const active = options[this.index];
+		const active = options[activeIndex];
 		if (active)
 			this.controller?.setAttribute("aria-activedescendant", active.id);
 		else this.controller?.removeAttribute("aria-activedescendant");
 		active?.scrollIntoView({ block: "nearest" });
 		this.updatePreview();
 	}
-	moveChoice(key: "ArrowUp" | "ArrowDown" | "PageUp" | "PageDown"): void {
+	moveChoice(
+		key: "ArrowUp" | "ArrowDown" | "PageUp" | "PageDown" | "Home" | "End",
+	): void {
 		if (!this.choices.length) return;
 		const direction = key === "ArrowUp" || key === "PageUp" ? -1 : 1;
-		if (key.startsWith("Page")) {
+		if (key === "Home" || key === "End") {
+			this.index = key === "Home" ? 0 : this.choices.length - 1;
+		} else if (key.startsWith("Page")) {
 			const list = this.widget.querySelector<HTMLElement>(
 				".editor-language-list",
 			);
@@ -91,8 +103,12 @@ export class LanguagePopup implements Disposable {
 			);
 		} else
 			this.index =
-				(this.index + direction + this.choices.length) %
-				this.choices.length;
+				this.index < 0
+					? direction > 0
+						? 0
+						: this.choices.length - 1
+					: (this.index + direction + this.choices.length) %
+						this.choices.length;
 		this.updateSelection();
 	}
 	private describe(visible: boolean): void {
@@ -168,6 +184,8 @@ export class LanguagePopup implements Disposable {
 		choices: Choice[],
 		offset: number,
 		filter = false,
+		selected = 0,
+		onNavigate?: () => void,
 	): void {
 		this.close(false);
 		this.mode = mode;
@@ -175,9 +193,8 @@ export class LanguagePopup implements Disposable {
 			if (mode !== "complete") this.host.announce("No results.");
 			return;
 		}
-		let matchingCount = choices.length;
-		this.choices = choices.slice(0, 1000);
-		this.index = 0;
+		this.choices = choices;
+		this.index = selected;
 		this.widget.setAttribute("role", "group");
 		this.widget.setAttribute(
 			"aria-label",
@@ -195,11 +212,39 @@ export class LanguagePopup implements Disposable {
 		const status = this.widget.ownerDocument.createElement("div");
 		status.className = "editor-language-result-status";
 		status.setAttribute("role", "status");
+		const pageControls = this.widget.ownerDocument.createElement("div");
+		pageControls.className = "editor-language-pages";
+		const pageButton = (label: string, delta: number) => {
+			const button = this.widget.ownerDocument.createElement("button");
+			button.type = "button";
+			button.tabIndex = -1;
+			button.textContent = label;
+			button.onpointerdown = (event) => event.preventDefault();
+			button.onclick = () => {
+				this.index = Math.max(
+					0,
+					Math.min(this.choices.length - 1, this.choicePage + delta),
+				);
+				this.updateSelection();
+				onNavigate?.();
+			};
+			return button;
+		};
+		const prev = pageButton("Previous page", -choicePageSize);
+		const next = pageButton("Next page", choicePageSize);
+		pageControls.append(prev, next);
 		const preview = this.widget.ownerDocument.createElement("pre");
 		preview.className = "editor-location-preview";
 		const render = () => {
+			this.choicePage =
+				Math.floor(Math.max(0, this.index) / choicePageSize) *
+				choicePageSize;
+			const end = Math.min(
+				this.choicePage + choicePageSize,
+				this.choices.length,
+			);
 			const fragment = list.ownerDocument.createDocumentFragment();
-			for (let index = 0; index < this.choices.length; index++) {
+			for (let index = this.choicePage; index < end; index++) {
 				const choice = this.choices[index];
 				if (!choice) continue;
 				const option = list.ownerDocument.createElement("button");
@@ -220,13 +265,17 @@ export class LanguagePopup implements Disposable {
 				fragment.append(option);
 			}
 			list.replaceChildren(fragment);
-			status.textContent = this.choices.length
-				? matchingCount > this.choices.length
-					? `Showing ${this.choices.length} of ${matchingCount} results. Filter to narrow the list.`
-					: `${matchingCount} results`
-				: "No results";
-			this.updateSelection();
+			pageControls.hidden = this.choices.length <= choicePageSize;
+			prev.disabled = this.choicePage === 0;
+			next.disabled = end >= this.choices.length;
+			status.textContent =
+				this.choices.length > choicePageSize
+					? `Showing ${this.choicePage + 1}–${end} of ${this.choices.length}. Use Page Up or Page Down.`
+					: this.choices.length
+						? `${this.choices.length} results`
+						: "No results";
 		};
+		this.renderChoices = render;
 		this.widget.replaceChildren();
 		if (filter) {
 			const input = this.widget.ownerDocument.createElement("input");
@@ -236,16 +285,14 @@ export class LanguagePopup implements Disposable {
 			input.autocomplete = "off";
 			this.bindChoices(input, list);
 			input.oninput = () => {
+				const query = input.value.toLowerCase();
 				const matching = choices.filter((choice) =>
-					choice.label
-						.toLowerCase()
-						.includes(input.value.toLowerCase()),
+					choice.label.toLowerCase().includes(query),
 				);
-				matchingCount = matching.length;
-				this.choices = matching.slice(0, 1000);
+				this.choices = matching;
 				this.index = 0;
 				render();
-				this.updatePreview();
+				this.updateSelection();
 			};
 			this.widget.append(input);
 			queueMicrotask(() => {
@@ -263,10 +310,10 @@ export class LanguagePopup implements Disposable {
 			this.host.input.focus({ preventScroll: true });
 		}
 		this.widget.append(list);
-		this.widget.append(preview, status);
+		this.widget.append(preview, status, pageControls);
 		render();
+		this.updateSelection();
 		this.position(this.widget, offset);
-		this.updatePreview();
 	}
 	updatePreview(): void {
 		const preview = this.widget.querySelector<HTMLElement>(
@@ -347,6 +394,7 @@ export class LanguagePopup implements Disposable {
 		this.widget.replaceChildren();
 		this.mode = "";
 		this.choices = [];
+		this.renderChoices = undefined;
 		this.host.onClose(clearInline);
 		if (focused && !this.disposed)
 			this.host.input.focus({ preventScroll: true });

@@ -1,4 +1,5 @@
 import type { DiffChange, DiffMove } from "../api/diff";
+import { editedMovePairs } from "./edited-moves";
 
 interface Budget {
 	step(count?: number): boolean;
@@ -76,8 +77,6 @@ export function movedBlocks(
 			}
 		return map;
 	};
-	const oldUnique = unique(a, oldFlags),
-		newUnique = unique(b, newFlags);
 	const offsets = (lines: readonly string[]) => {
 		let at = 0;
 		return [
@@ -91,6 +90,33 @@ export function movedBlocks(
 	};
 	const ao = offsets(a),
 		bo = offsets(b);
+	if (result.length < 1000) {
+		let editedWork = 0;
+		for (const [old, next] of editedMovePairs(
+			a,
+			b,
+			changes,
+			oldFlags,
+			newFlags,
+			() => ++editedWork <= 50_000 && budget.step(),
+		)) {
+			oldFlags.fill(2, old.from, old.to);
+			newFlags.fill(2, next.from, next.to);
+			result.push({
+				id: result.length + 1,
+				edited: true,
+				originalStart: old.from,
+				originalEnd: old.to,
+				modifiedStart: next.from,
+				modifiedEnd: next.to,
+				original: { from: ao[old.from] ?? 0, to: ao[old.to] ?? 0 },
+				modified: { from: bo[next.from] ?? 0, to: bo[next.to] ?? 0 },
+			});
+			if (result.length >= 1000) return result;
+		}
+	} else return result;
+	const oldUnique = unique(a, oldFlags),
+		newUnique = unique(b, newFlags);
 	for (const [text, oldLine] of oldUnique) {
 		const newLine = newUnique.get(text);
 		if (

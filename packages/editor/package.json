@@ -16,7 +16,10 @@
 			"types": "./dist/index.d.ts",
 			"import": "./dist/index.js"
 		},
-		"./editor.css": "./dist/editor.css",
+		"./editor.css": {
+			"types": "./dist/editor.css.d.ts",
+			"default": "./dist/editor.css"
+		},
 		"./package.json": "./package.json",
 		"./workers/language": "./dist/workers/languages.worker.js",
 		"./workers/search": "./dist/workers/search.worker.js",
@@ -26,6 +29,11 @@
 	"module": "./dist/index.js",
 	"files": [
 		"dist",
+		"src",
+		"build",
+		"tsconfig.json",
+		"tsconfig.declarations.json",
+		"vite.library.config.ts",
 		"README.md",
 		"THIRD_PARTY_NOTICES.md"
 	],

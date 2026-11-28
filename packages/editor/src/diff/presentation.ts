@@ -8,6 +8,7 @@ import type { Disposable, Range } from "../api/types";
 import type { Decoration, DecorationCollection } from "../features/decorations";
 import type { EditorView } from "../view/editor-view";
 import { DeletedBlock } from "./deleted-block";
+import { wrappedAlignment } from "./wrapped-alignment";
 
 export function diffAlignmentAvailable(snapshot: DiffSnapshot): boolean {
 	return snapshot.changes.every(
@@ -122,7 +123,7 @@ export class DiffPresentation implements Disposable {
 							className: "editor-diff-moved-line",
 							gutter: "↕",
 							overview: "var(--editor-accent)",
-							hover: `Moved block ${move.id}; counterpart starts at line ${other + 1}`,
+							hover: `${move.edited ? "Moved and edited" : "Moved"} block ${move.id}; counterpart starts at line ${other + 1}`,
 						});
 					}
 				}
@@ -276,81 +277,30 @@ export class DiffPresentation implements Disposable {
 			(this.modified.getOptions().wordWrap !== "off" ||
 				this.original.getOptions().wordWrap !== "off")
 		) {
-			const pads: {
-				view: EditorView;
-				afterLine: number;
-				rows: number;
-			}[] = [];
-			const add = (
-				oldFrom: number,
-				oldTo: number,
-				newFrom: number,
-				newTo: number,
-			) => {
-				const height = (view: EditorView, from: number, to: number) =>
-					view.getLineTop(to + 1) - view.getLineTop(from + 1);
-				const difference =
-					(height(this.original, oldFrom, oldTo) -
-						height(this.modified, newFrom, newTo)) /
-					this.modified.getViewport().lineHeight;
-				if (Math.abs(difference) > 0.001)
-					pads.push({
-						view: difference > 0 ? this.modified : this.original,
-						afterLine: difference > 0 ? newTo : oldTo,
-						rows: Math.abs(difference),
-					});
-			};
-			let oldAt = 0,
-				newAt = 0;
-			if (
-				models.original.getLineCount() +
-					models.modified.getLineCount() <=
-				40000
-			) {
-				for (const change of [
-					...snapshot.changes,
-					{
-						originalStart: models.original.getLineCount(),
-						originalEnd: models.original.getLineCount(),
-						modifiedStart: models.modified.getLineCount(),
-						modifiedEnd: models.modified.getLineCount(),
-					},
-				]) {
-					for (
-						let line = 0;
-						line <
-						Math.min(
-							change.originalStart - oldAt,
-							change.modifiedStart - newAt,
-						);
-						line++
-					)
-						add(
-							oldAt + line,
-							oldAt + line + 1,
-							newAt + line,
-							newAt + line + 1,
-						);
-					add(
-						change.originalStart,
-						change.originalEnd,
-						change.modifiedStart,
-						change.modifiedEnd,
-					);
-					oldAt = change.originalEnd;
-					newAt = change.modifiedEnd;
-				}
-			} else this.aligned = false;
-			this.aligned =
-				this.aligned &&
-				pads.length <= 5000 &&
-				pads.every((pad) => pad.rows <= 100000);
-			if (this.aligned)
+			const pads = wrappedAlignment(
+				{
+					lineCount: models.original.getLineCount(),
+					lineHeight: this.original.getViewport().lineHeight,
+					lineTop: (line) => this.original.getLineTop(line),
+				},
+				{
+					lineCount: models.modified.getLineCount(),
+					lineHeight: this.modified.getViewport().lineHeight,
+					lineTop: (line) => this.modified.getLineTop(line),
+				},
+				snapshot.changes,
+			);
+			this.aligned = pads !== undefined;
+			if (pads)
 				this.original.batchPresentation(() =>
 					this.modified.batchPresentation(() => {
 						for (const pad of pads)
 							if (pad.rows > 0.001)
-								this.padding(pad.view, pad.afterLine, pad.rows);
+								this.padding(
+									this[pad.side],
+									pad.afterLine,
+									pad.rows,
+								);
 					}),
 				);
 		}

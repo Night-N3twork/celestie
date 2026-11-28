@@ -1,5 +1,4 @@
 import type { Disposable, TextSelection } from "../api/types";
-import { findTextChange } from "../view/input";
 import type { KeyboardShortcuts } from "./keyboard-shortcuts";
 import { RegexSearch } from "./regex-search";
 import { preserveReplacementCase } from "./replacement-text";
@@ -8,6 +7,7 @@ import {
 	findLiteralMatches,
 	type SearchMatch,
 	type SearchOptions,
+	type SearchScope,
 } from "./search";
 
 export interface SearchEdit {
@@ -17,19 +17,21 @@ export interface SearchEdit {
 }
 
 interface FindReplaceHost {
-	trackSelection?(selection: TextSelection): {
-		getRange(): { from: number; to: number } | undefined;
-		dispose(): void;
-	};
+	trackSelection(selection: TextSelection): TrackedScope;
 	canReplace(): boolean;
 	onOpen(): void;
 	getText(): string;
 	wordPattern(): RegExp;
 	getSelection(): TextSelection;
+	getSelections(): readonly TextSelection[];
 	selectMatch(match: SearchMatch): void;
 	replace(edits: readonly SearchEdit[], expectedText: string): void;
 	highlight(matches: readonly SearchMatch[], current: number): void;
 	focusEditor(): void;
+}
+
+interface TrackedScope extends Disposable {
+	getRange(): SearchScope | undefined;
 }
 
 export class FindReplace implements Disposable {
@@ -51,14 +53,7 @@ export class FindReplace implements Disposable {
 	private readonly wholeWord: HTMLInputElement;
 	private readonly preserveCase: HTMLInputElement;
 	private readonly inSelection: HTMLInputElement;
-	private scope: { from: number; to: number } | undefined;
-	private trackedScope:
-		| {
-				getRange(): { from: number; to: number } | undefined;
-				dispose(): void;
-		  }
-		| undefined;
-	private previousText = "";
+	private trackedScopes: TrackedScope[] = [];
 	private readonly regexMode: HTMLInputElement;
 	private readonly searcher = new RegexSearch();
 	private searchKey = "";
@@ -228,18 +223,13 @@ export class FindReplace implements Disposable {
 		this.host.onOpen();
 		const selection = this.host.getSelection();
 		if (!this.isOpen) {
-			this.trackedScope?.dispose();
-			this.trackedScope =
-				selection.start !== selection.end
-					? this.host.trackSelection?.(selection)
-					: undefined;
-			this.scope =
-				selection.start !== selection.end
-					? { from: selection.start, to: selection.end }
-					: undefined;
-			this.previousText = this.host.getText();
+			this.clearScopes();
+			this.trackedScopes = this.host
+				.getSelections()
+				.filter((range) => range.end > range.start)
+				.map((range) => this.host.trackSelection(range));
 			this.inSelection.checked = false;
-			this.inSelection.disabled = !this.scope;
+			this.inSelection.disabled = !this.trackedScopes.length;
 		}
 		const seed = this.host.getText().slice(selection.start, selection.end);
 		if (!this.isOpen && seed && !seed.includes("\n"))
@@ -251,13 +241,15 @@ export class FindReplace implements Disposable {
 		this.query.select();
 	}
 
+	private clearScopes(): void {
+		for (const scope of this.trackedScopes) scope.dispose();
+		this.trackedScopes = [];
+	}
+
 	close(focus = true): void {
-		this.trackedScope?.dispose();
-		this.trackedScope = undefined;
+		this.clearScopes();
 		this.matches = [];
 		this.current = -1;
-		this.previousText = "";
-		this.scope = undefined;
 		this.error = "";
 		this.searchGeneration++;
 		this.searchKey = "";
@@ -271,29 +263,15 @@ export class FindReplace implements Disposable {
 	refresh(select = false, anchor = this.host.getSelection().start): void {
 		if (this.disposed || !this.isOpen) return;
 		const text = this.host.getText();
-		const change = findTextChange(this.previousText, text);
-		if (this.trackedScope) this.scope = this.trackedScope.getRange();
-		else if (change && this.scope) {
-			const delta = change.text.length - (change.to - change.from);
-			const map = (offset: number, end: boolean): number =>
-				offset < change.from
-					? offset
-					: offset > change.to
-						? offset + delta
-						: change.from + (end ? change.text.length : 0);
-			this.scope = {
-				from: map(this.scope.from, false),
-				to: map(this.scope.to, true),
-			};
-		}
-		this.previousText = text;
+		const scopes = this.trackedScopes.flatMap((tracked) => {
+			const range = tracked.getRange();
+			return range ? [range] : [];
+		});
 		const options: SearchOptions = {
 			matchCase: this.matchCase.checked,
 			wholeWord: this.wholeWord.checked,
 			wordPattern: this.host.wordPattern(),
-			...(this.inSelection.checked && this.scope
-				? { scope: this.scope }
-				: {}),
+			...(this.inSelection.checked ? { scopes } : {}),
 		};
 		const key = JSON.stringify([
 			text,
@@ -497,13 +475,10 @@ export class FindReplace implements Disposable {
 	dispose(): void {
 		if (this.disposed) return;
 		this.disposed = true;
-		this.trackedScope?.dispose();
-		this.trackedScope = undefined;
+		this.clearScopes();
 		this.searcher.dispose();
 		this.matches = [];
-		this.previousText = "";
 		this.searchKey = "";
-		this.scope = undefined;
 		this.query.value = "";
 		this.replacement.value = "";
 		this.query.removeEventListener("input", this.queryChanged);

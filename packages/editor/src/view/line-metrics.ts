@@ -4,6 +4,10 @@ const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 export class LineMetrics {
 	private readonly offsets = [0];
 	private readonly widths = [0];
+	private readonly context: string[] = [];
+	private cachedChunk:
+		| { index: number; boundaries: readonly number[] }
+		| undefined;
 	readonly width: number;
 	constructor(
 		readonly text: string,
@@ -26,16 +30,36 @@ export class LineMetrics {
 						to--;
 					const units = segmenter.segment(text.slice(from, to));
 					for (const unit of units) boundary = from + unit.index;
-					if (boundary === from) to = Math.min(text.length, to + 512);
+					if (boundary === from)
+						to = Math.min(text.length, from + 2 * (to - from));
 				}
 				if (boundary > from) to = boundary;
 			}
-			width += measure(text.slice(from, to), width);
+			const prior = text.slice(Math.max(0, from - 32), from);
+			const run = prior.slice(prior.lastIndexOf("\t") + 1);
+			const context = run.replace(/^[\udc00-\udfff]/u, "");
+			this.context.push(context);
+			width += this.advance(text.slice(from, to), width, context);
 			this.offsets.push(to);
 			this.widths.push(width);
 			from = to;
 		}
 		this.width = width;
+	}
+	private advance(text: string, initial: number, context: string): number {
+		if (!context || !text) return this.measure(text, initial);
+		const tab = text.indexOf("\t");
+		const run = tab < 0 ? text : text.slice(0, tab);
+		const width = run
+			? Math.max(
+					0,
+					this.measure(context + run, 0) - this.measure(context, 0),
+				)
+			: 0;
+		return (
+			width +
+			(tab < 0 ? 0 : this.measure(text.slice(tab), initial + width))
+		);
 	}
 	private checkpoint(values: readonly number[], value: number): number {
 		let low = 0,
@@ -51,21 +75,40 @@ export class LineMetrics {
 		const index = this.checkpoint(this.offsets, offset),
 			from = this.offsets[index] ?? 0,
 			x = this.widths[index] ?? 0;
-		return x + this.measure(this.text.slice(from, offset), x);
+		return (
+			x +
+			this.advance(
+				this.text.slice(from, offset),
+				x,
+				this.context[index] ?? "",
+			)
+		);
 	}
 	offsetAt(x: number): number {
 		const index = this.checkpoint(this.widths, Math.max(0, x)),
 			from = this.offsets[index] ?? 0,
 			to = this.offsets[index + 1] ?? this.text.length;
-		let offset = from,
-			previous = this.widths[index] ?? 0;
-		for (const unit of segmenter.segment(this.text.slice(from, to))) {
-			const end = from + unit.index + unit.segment.length,
-				next = this.xAt(end);
-			if (x < (previous + next) / 2) return offset;
-			offset = end;
-			previous = next;
+		if (this.cachedChunk?.index !== index)
+			this.cachedChunk = {
+				index,
+				boundaries: [
+					from,
+					...Array.from(
+						segmenter.segment(this.text.slice(from, to)),
+						(unit) => from + unit.index + unit.segment.length,
+					),
+				],
+			};
+		const { boundaries } = this.cachedChunk;
+		let low = 0;
+		let high = boundaries.length - 1;
+		while (low < high) {
+			const mid = Math.floor((low + high) / 2);
+			const left = this.xAt(boundaries[mid] ?? from);
+			const right = this.xAt(boundaries[mid + 1] ?? to);
+			if (x < (left + right) / 2) high = mid;
+			else low = mid + 1;
 		}
-		return offset;
+		return boundaries[low] ?? from;
 	}
 }

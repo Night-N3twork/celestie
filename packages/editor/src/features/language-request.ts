@@ -12,12 +12,19 @@ import type {
 import { languageProviders } from "../api/languages";
 import { languageEngine } from "../languages/client";
 import {
+	composeProviderResults,
+	composesProviders,
+	itemMethods,
+	ownProviderItem,
+	providerItemOrigins,
+} from "./provider-composition";
+import {
 	awaitProviderResult,
+	releaseProviderResult,
 	validateProviderResult,
 } from "./provider-results";
 import type { SemanticContributions } from "./semantic-contributions";
 
-const origins = new WeakMap<object, LanguageProvider>();
 const independent = new Set([
 	"semanticTokens",
 	"diagnostics",
@@ -36,17 +43,24 @@ const lists = new Set([
 	"selectionRanges",
 	"onTypeFormat",
 	"inlineCompletions",
-	"colorPresentations",
 ]);
-function remember(value: unknown, provider: LanguageProvider): void {
-	if (!value || typeof value !== "object") return;
-	origins.set(value, provider);
-	if (Array.isArray(value))
-		for (const item of value) remember(item, provider);
-	else if ("items" in value) remember(value.items, provider);
-	else
-		for (const field of ["hints", "lenses", "colors"] as const)
-			if (field in value) remember(Reflect.get(value, field), provider);
+function ownAnalysisItems(
+	analysis: Analysis,
+	provider: LanguageProvider,
+): Analysis {
+	const { hints, lenses, colors } = analysis;
+	return {
+		...analysis,
+		...(hints && {
+			hints: hints.map((item) => ownProviderItem(item, provider)),
+		}),
+		...(lenses && {
+			lenses: lenses.map((item) => ownProviderItem(item, provider)),
+		}),
+		...(colors && {
+			colors: colors.map((item) => ownProviderItem(item, provider)),
+		}),
+	};
 }
 export function hasLanguageProvider(
 	model: LanguageContext["model"],
@@ -197,37 +211,65 @@ export async function requestLanguage<T>(
 	extra: Record<string, unknown> = {},
 ): Promise<T> {
 	context.signal.throwIfAborted();
+	const providers = languageProviders(context.model.getLanguageId());
 	const origin =
 		extra.item && typeof extra.item === "object"
-			? origins.get(extra.item)
+			? providerItemOrigins.get(extra.item)
 			: undefined;
-	for (const provider of origin
-		? [origin]
-		: languageProviders(context.model.getLanguageId())) {
+	const released = new WeakSet<object>();
+	const release = (value: unknown) => {
+		if (!value || typeof value !== "object" || released.has(value)) return;
+		released.add(value);
+		releaseProviderResult(method, value);
+	};
+	const read = async (provider: LanguageProvider, args = extra) => {
 		context.signal.throwIfAborted();
 		const value = await awaitProviderResult(
-			invokeProvider(method, provider, context, extra),
+			invokeProvider(method, provider, context, args),
 			context.signal,
 			method,
+			release,
 		);
-		if (value !== undefined) {
-			validateProviderResult(method, value, context.text.length);
-			remember(value, provider);
-			return value as T;
+		if (value !== undefined)
+			validateProviderResult(method, value, context.text.length, release);
+		return value;
+	};
+
+	if (itemMethods.has(method)) {
+		if (origin && providers.includes(origin.provider)) {
+			const value = await read(origin.provider, {
+				...extra,
+				item: origin.item,
+			});
+			context.signal.throwIfAborted();
+			if (value !== undefined) return value as T;
+		}
+		if (method !== "resolveCompletion" || origin)
+			return (method === "colorPresentations" ? [] : null) as T;
+	} else if (composesProviders(method)) {
+		const value = await composeProviderResults(
+			method,
+			providers,
+			context,
+			read,
+			release,
+		);
+		if (value !== undefined) return value as T;
+	} else {
+		for (const provider of providers) {
+			const value = await read(provider);
+			context.signal.throwIfAborted();
+			if (value !== undefined)
+				return (
+					method === "analyze"
+						? ownAnalysisItems(value as Analysis, provider)
+						: value
+				) as T;
 		}
 	}
 	if (independent.has(method)) return undefined as T;
 	if (lists.has(method)) return [] as T;
-	if (
-		[
-			"linkedEditing",
-			"resolveLink",
-			"prepareRename",
-			"resolveAction",
-			"resolveInlayHint",
-			"resolveCodeLens",
-		].includes(method)
-	)
+	if (method === "linkedEditing" || method === "prepareRename")
 		return null as T;
 	return languageEngine.request<T>(
 		method,

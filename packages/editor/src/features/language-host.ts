@@ -42,6 +42,7 @@ export interface LanguageFeatureHost {
 	accept(item: Completion, commitCharacter?: string): void;
 	snippet(body: string): void;
 	nextSnippet(backward: boolean): boolean;
+	snippetChoices(): void;
 	cancelSnippet(): void;
 	open(location: Location): void;
 	announce(message: string): void;

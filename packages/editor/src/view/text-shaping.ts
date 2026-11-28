@@ -27,6 +27,7 @@ const contextualRanges: CodeRanges = [
 ];
 const beyondLatin = /[\u0590-\u{10ffff}]/u;
 const combiningMark = /\p{M}/u;
+const bidiControls = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u;
 function inRanges(text: string, ranges: CodeRanges): boolean {
 	if (!beyondLatin.test(text)) return false;
 	for (const character of text) {
@@ -38,7 +39,7 @@ function inRanges(text: string, ranges: CodeRanges): boolean {
 }
 
 export function hasRightToLeft(text: string): boolean {
-	return inRanges(text, rightToLeftRanges);
+	return bidiControls.test(text) || inRanges(text,rightToLeftRanges);
 }
 
 export function needsShapedMeasurement(
@@ -48,6 +49,7 @@ export function needsShapedMeasurement(
 	return (
 		(ligatures && /[^\s]{2}/u.test(text)) ||
 		combiningMark.test(text) ||
+		bidiControls.test(text) ||
 		inRanges(text, contextualRanges)
 	);
 }

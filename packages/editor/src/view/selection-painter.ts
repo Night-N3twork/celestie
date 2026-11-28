@@ -3,6 +3,7 @@ import type { Position, TextSelection } from "../api/types";
 import { columnBoundary } from "../features/column-selection";
 import type { TextModel } from "../model/text-model";
 import { type BracketGuide, paintBracketGuides } from "./bracket-guides";
+import { columnPoint } from "./column-geometry";
 import { activeIndentationGuide } from "./indentation-guides";
 import type { TextGeometry, TextPoint } from "./text-geometry";
 import type { VisualLayout, VisualRow } from "./visual-layout";
@@ -57,16 +58,29 @@ export function paintSelectionLayers(state: paintSelectionLayersState): void {
 		node.style.cssText = `left:${x}px;top:${y}px;width:${width}px;height:${height}px`;
 		fragment.append(node);
 	};
-	const columnPoint = (selection: TextSelection, cell: number) => {
-		const position = state.model.getPositionAtInputOffset(selection.start),
-			content = state.model.getLineContent(position.line),
-			boundary = columnBoundary(content, cell, state.options.tabSize);
-		const point = state.geometry.point(
-			{ line: position.line, column: boundary.offset + 1 },
-			selection.affinity,
+	const pointAtColumn = (
+		line: number,
+		content: string,
+		cell: number,
+		affinity?: TextSelection["affinity"],
+	) =>
+		columnPoint(
+			line,
+			content,
+			cell,
+			state.options.tabSize,
+			state.columnWidth,
+			(position, edge) => state.geometry.point(position, edge),
+			affinity,
 		);
-		return { ...point, x: point.x + boundary.inset * state.columnWidth };
-	};
+	const paintBetween = (a: TextPoint, b: TextPoint) =>
+		rectangle(
+			"editor-custom-selection",
+			Math.min(a.x, b.x),
+			a.y,
+			Math.abs(b.x - a.x),
+			a.height,
+		);
 	const lines = new Set(state.visible.map((row) => row.line));
 	for (const selection of state.accessible
 		? state.selections.filter(
@@ -78,16 +92,45 @@ export function paintSelectionLayers(state: paintSelectionLayersState): void {
 				selection.start,
 			).line;
 			if (!lines.has(line)) continue;
-			const a = columnPoint(selection, selection.columns.start),
-				b = columnPoint(selection, selection.columns.end);
-			if (selection.columns.end > selection.columns.start)
-				rectangle(
-					"editor-custom-selection",
-					Math.min(a.x, b.x),
-					a.y,
-					Math.abs(b.x - a.x),
-					a.height,
-				);
+			const text = state.model.getLineContent(line);
+			const start = selection.columns.start;
+			const end = selection.columns.end;
+			const a = pointAtColumn(line, text, start, selection.affinity);
+			const b = pointAtColumn(line, text, end, selection.affinity);
+			if (end > start) {
+				const left = columnBoundary(text, start, state.options.tabSize);
+				const right = columnBoundary(text, end, state.options.tabSize);
+				if (left.offset === right.offset) paintBetween(a, b);
+				else {
+					const from = left.offset + (left.tab && left.inset ? 1 : 0);
+					for (const rect of state.geometry.rectangles(
+						line,
+						from,
+						right.offset,
+					))
+						rectangle(
+							"editor-custom-selection",
+							rect.x,
+							rect.y,
+							rect.width,
+							rect.height,
+						);
+					if (left.tab && left.inset) {
+						const tabEnd = state.geometry.point(
+							{ line, column: left.offset + 2 },
+							"before",
+						);
+						paintBetween(a, tabEnd);
+					}
+					if (right.inset) {
+						const edge = state.geometry.point(
+							{ line, column: right.offset + 1 },
+							right.tab ? "after" : selection.affinity,
+						);
+						paintBetween(edge, b);
+					}
+				}
+			}
 			const active = selection.direction === "backward" ? a : b;
 			rectangle(
 				"editor-custom-caret",
@@ -242,12 +285,18 @@ export function paintSelectionLayers(state: paintSelectionLayersState): void {
 	state.rulerLayer.replaceChildren(rulerFragment);
 	if (state.input && !state.accessible && state.selections[0]) {
 		const selection = state.selections[0],
+			line = state.model.getPositionAtInputOffset(selection.start).line,
 			point = selection.columns
 				? columnPoint(
-						selection,
+						line,
+						state.model.getLineContent(line),
 						selection.direction === "backward"
 							? selection.columns.start
 							: selection.columns.end,
+						state.options.tabSize,
+						state.columnWidth,
+						state.point,
+						selection.affinity,
 					)
 				: state.point(
 						state.model.getPositionAtInputOffset(

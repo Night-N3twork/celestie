@@ -10,6 +10,9 @@ import {
 
 export interface EditorOptions extends IndentationOptions {
 	readonly largeFileOptimizations: boolean;
+	readonly completionAcceptOnEnter: boolean;
+	readonly completionAcceptOnCommitCharacter: boolean;
+	readonly inlineAcceptOnTab: boolean;
 	readonly completionInsertMode: "insert" | "replace";
 	readonly linkedEditing: boolean;
 	readonly onTypeFormatting: boolean;
@@ -78,6 +81,9 @@ export interface EditorViewState {
 export const defaultViewOptions = {
 	largeFileOptimizations: true,
 	completionInsertMode: "insert",
+	completionAcceptOnEnter: true,
+	completionAcceptOnCommitCharacter: true,
+	inlineAcceptOnTab: true,
 	linkedEditing: false,
 	onTypeFormatting: false,
 	unicodeHighlight: true,
@@ -116,6 +122,9 @@ export function validateViewOptions(options: EditorOptions): void {
 		throw new Error(`Unknown editor theme: ${options.theme}`);
 	for (const flag of [
 		options.largeFileOptimizations,
+		options.completionAcceptOnEnter,
+		options.completionAcceptOnCommitCharacter,
+		options.inlineAcceptOnTab,
 		options.linkedEditing,
 		options.onTypeFormatting,
 		options.unicodeHighlight,

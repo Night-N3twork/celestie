@@ -1,7 +1,8 @@
 import type { EditorOptions } from "../api/editor-options";
 import type { TextSelection } from "../api/types";
-import { columnRange, displayColumn } from "../features/column-selection";
+import { columnRange } from "../features/column-selection";
 import type { TextModel } from "../model/text-model";
+import { columnAtPoint } from "./column-geometry";
 import type { InputSurface } from "./input-surface";
 import { SelectionController } from "./selection-controller";
 import type { TextRenderer } from "./text-renderer";
@@ -85,36 +86,20 @@ export function createSelectionController(
 				});
 			const at = (x: number) => {
 				const offset = renderer.verticalOffset(
-					model.getInputOffsetAt({
-						line: visual.line,
-						column: visual.from + 1,
-					}),
+					start + visual.from,
 					0,
 					x,
 				);
-				const position = model.getPositionAtInputOffset(offset),
-					relative = position.column - 1;
-				const point = renderer.point(
-					position,
-					renderer.visualAffinity(row, offset),
-				);
-				const column = displayColumn(
-					text.slice(0, relative),
+				return columnAtPoint(
+					visual.line,
+					text,
+					visual.from,
+					visual.to,
+					offset - start,
+					x,
 					host.options().tabSize,
-				);
-				const adjustable =
-					text[relative] === "\t" ||
-					text[relative - 1] === "\t" ||
-					(relative === text.length && visual.to === text.length);
-				return Math.max(
-					displayColumn(
-						text.slice(0, visual.from),
-						host.options().tabSize,
-					),
-					column +
-						(adjustable
-							? Math.round((x - point.x) / renderer.columnWidth)
-							: 0),
+					renderer.columnWidth,
+					(position, affinity) => renderer.point(position, affinity),
 				);
 			};
 			return {

@@ -3,6 +3,7 @@ name: Publish @celestie/editor
 on:
   release:
     types: [published]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -14,12 +15,14 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ github.event.release.tag_name }}
+          ref: ${{ github.event.release.tag_name  || github.ref }}
+          persist-credentials: false
 
       - uses: actions/setup-node@v6
         with:
           node-version: "24"
           registry-url: https://registry.npmjs.org
+          package-manager-cache: false
 
       - uses: oven-sh/setup-bun@v2
 
@@ -27,6 +30,7 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Verify release version
+        if: github.event_name == 'release'
         env:
           RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
@@ -40,13 +44,46 @@ jobs:
             }
           '
 
+      - name: Pack editor
+        id: package
+        run: |
+          npm run --prefix packages/editor build
+          npm pack ./packages/editor --ignore-scripts --json --pack-destination "$RUNNER_TEMP" > "$RUNNER_TEMP/editor-pack.json"
+          node --input-type=module <<'JS'
+          import { appendFileSync, readFileSync } from "node:fs";
+          import { join } from "node:path";
+
+          const [archive] = JSON.parse(readFileSync(join(process.env.RUNNER_TEMP, "editor-pack.json"), "utf8"));
+          const packed = new Set(archive.files.map(({ path }) => path));
+          const required = [
+            "README.md",
+            "THIRD_PARTY_NOTICES.md",
+            "dist/LICENSE",
+            "dist/PRISM-LICENSE",
+            "dist/UNICODE-LICENSE",
+            "dist/editor.css",
+            "dist/editor.css.d.ts",
+            "dist/index.js",
+            "dist/index.d.ts",
+            "dist/workers/languages.worker.js",
+            "dist/workers/search.worker.js",
+            "dist/workers/diff.worker.js",
+            "src/index.ts",
+          ];
+          for (const path of required) {
+            if (!packed.has(path)) throw new Error(`Missing package file: ${path}`);
+          }
+          appendFileSync(process.env.GITHUB_OUTPUT, `tarball=${join(process.env.RUNNER_TEMP, archive.filename)}\n`);
+          JS
+
       - name: Publish editor
-        working-directory: packages/editor
+        if: github.event_name == 'release'
         env:
+          TARBALL: ${{ steps.package.outputs.tarball }}
           PRERELEASE: ${{ github.event.release.prerelease }}
         run: |
           if [ "$PRERELEASE" = "true" ]; then
-            npm publish --access public --tag next
+            npm publish "$TARBALL" --access public --tag next
           else
-            npm publish --access public --tag latest
+            npm publish "$TARBALL" --access public --tag latest
           fi

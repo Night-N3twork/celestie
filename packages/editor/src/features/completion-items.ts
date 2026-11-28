@@ -38,9 +38,9 @@ export function prepareCompletions(
 			snippet: true,
 			detail: snippet.description ?? "Snippet",
 		});
+	const needle = prefix.toLowerCase();
 	const score = (value: string): number => {
-		const needle = prefix.toLowerCase(),
-			haystack = value.toLowerCase();
+		const haystack = value.toLowerCase();
 		if (!needle) return 0;
 		if (haystack.startsWith(needle)) return 0;
 		let cursor = 0,
@@ -53,23 +53,28 @@ export function prepareCompletions(
 		}
 		return total;
 	};
-	const ordered = entries
-		.filter(
-			(entry) =>
-				validOffsetRange(entry, context.text.length) &&
-				(entry.replaceTo === undefined ||
-					(Number.isInteger(entry.replaceTo) &&
-						entry.replaceTo >= entry.to &&
-						entry.replaceTo <= context.text.length)) &&
-				Number.isFinite(score(entry.filterText ?? entry.label)),
+	const ranked: { item: Completion; score: number }[] = [];
+	for (const item of entries) {
+		if (
+			!validOffsetRange(item, context.text.length) ||
+			(item.replaceTo !== undefined &&
+				(!Number.isInteger(item.replaceTo) ||
+					item.replaceTo < item.to ||
+					item.replaceTo > context.text.length))
 		)
-		.sort(
-			(a, b) =>
-				Number(!!b.preselect) - Number(!!a.preselect) ||
-				score(a.filterText ?? a.label) -
-					score(b.filterText ?? b.label) ||
-				(a.sort ?? a.label).localeCompare(b.sort ?? b.label),
-		);
+			continue;
+		const rank = score(item.filterText ?? item.label);
+		if (Number.isFinite(rank)) ranked.push({ item, score: rank });
+	}
+	ranked.sort(
+		(a, b) =>
+			Number(!!b.item.preselect) - Number(!!a.item.preselect) ||
+			a.score - b.score ||
+			(a.item.sort ?? a.item.label).localeCompare(
+				b.item.sort ?? b.item.label,
+			),
+	);
+	const ordered = ranked.map(({ item }) => item);
 	return {
 		prefix,
 		ordered,

@@ -212,7 +212,8 @@ export class EditorView implements Disposable {
 			this.transactions.applyMultiPlan(p, undefined, g),
 		applyCompletionPlan: (p, e) => this.languageEdits.applyCompletion(p, e),
 		mergeCompletionEdits: (p, e) => this.mergeCompletionEdits(p, e),
-		offerChoices: (v) => this.languageFeatures.offerSnippetChoices(v),
+		offerChoices: (v, selected, accept) =>
+			this.languageFeatures.offerSnippetChoices(v, selected, accept),
 	});
 	private readonly languageEdits = new LanguageEdits({
 		model: () => this.model,
@@ -458,7 +459,10 @@ export class EditorView implements Disposable {
 			this.renderer,
 			this.commands,
 		);
-		registerEditorActions(this);
+		registerEditorActions(
+			this,
+			() => this.languageFeatures.completionVisible,
+		);
 		this.renderer.interactionElement.addEventListener(
 			"contextmenu",
 			this.handleContextMenu,
@@ -554,6 +558,7 @@ export class EditorView implements Disposable {
 			accept: (item, character) => this.acceptCompletion(item, character),
 			snippet: (body) => this.insertSnippet(body),
 			nextSnippet: (backward) => this.nextSnippet(backward),
+			snippetChoices: () => this.snippets.showChoices(),
 			cancelSnippet: () => this.clearSnippet(),
 			open: (location) => this.openLocation(location),
 			announce: (message) => this.announce(message),

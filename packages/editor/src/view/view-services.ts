@@ -100,6 +100,7 @@ export class ViewServices implements Disposable {
 				getText: () => this.element.value,
 				wordPattern: () => wordExpression(this.host.language()),
 				getSelection: () => this.host.captureState().selection,
+				getSelections: () => this.host.getSelections(),
 				selectMatch: (match) => {
 					this.host.breakHistoryGroup();
 					this.host.writeSelections([

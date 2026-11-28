@@ -98,6 +98,10 @@ export class LanguageFeatures implements Disposable {
 	private readonly contributions: DocumentContributions;
 	private readonly navigation: LanguageNavigation;
 	private completionIncomplete = false;
+	private showCompletionDetails = true;
+	get completionVisible(): boolean {
+		return this.popup.mode === "complete" && !this.widget.hidden;
+	}
 	private readonly semantic = new SemanticContributions();
 	constructor(private readonly host: Host) {
 		this.popup = new LanguagePopup({
@@ -389,8 +393,37 @@ export class LanguageFeatures implements Disposable {
 			this.inlineSuggestions.cycle(command === "inlineNext" ? 1 : -1);
 			return;
 		}
-		if (command === "acceptInline" || command === "acceptInlineWord") {
-			this.inlineSuggestions.accept(command === "acceptInlineWord");
+		if (
+			command === "acceptInline" ||
+			command === "acceptInlineWord" ||
+			command === "acceptInlineLine"
+		) {
+			this.inlineSuggestions.accept(
+				command === "acceptInlineWord"
+					? "word"
+					: command === "acceptInlineLine"
+						? "line"
+						: "all",
+			);
+			return;
+		}
+		if (command === "snippetChoices") {
+			this.host.snippetChoices();
+			return;
+		}
+		if (command === "focusCompletionDetails") {
+			this.widget
+				.querySelector<HTMLElement>(
+					".editor-completion-detail:not([hidden])",
+				)
+				?.focus({ preventScroll: true });
+			return;
+		}
+		if (command === "toggleCompletionDetails") {
+			if (this.completionVisible) {
+				this.showCompletionDetails = !this.showCompletionDetails;
+				this.resolveActive();
+			}
 			return;
 		}
 		if (command === "linkedEditing") {
@@ -460,11 +493,9 @@ export class LanguageFeatures implements Disposable {
 					!this.caretAt(context.offset)
 				)
 					return;
-				this.completionIncomplete = incomplete;
-				this.completions = ordered.slice(0, 100);
 				this.popup.showChoices(
 					"complete",
-					this.completions.map((item) => ({
+					ordered.map((item) => ({
 						label: item.label,
 						detail: item.detail ?? item.kind ?? "",
 						run: () => {
@@ -472,10 +503,13 @@ export class LanguageFeatures implements Disposable {
 						},
 					})),
 					context.offset,
+					false,
+					0,
+					() => this.resolveActive(),
 				);
-				this.completions = ordered.slice(0, 100);
-				this.resolveActive();
+				this.completions = ordered;
 				this.completionContext = { context, version };
+				this.resolveActive();
 				this.completionIncomplete = incomplete;
 				return;
 			}
@@ -669,20 +703,21 @@ export class LanguageFeatures implements Disposable {
 	}
 	private resolveActive(): void {
 		const item = this.completions[this.index];
-		if (!item || this.widget.hidden) return;
-		let context: LanguageContext;
-		try {
-			context = this.context(this.abort.signal);
-		} catch {
-			return;
-		}
-		const version = context.model.getVersionId();
+		const request = this.completionContext;
+		if (!item || !request || this.widget.hidden) return;
+		const existing = this.widget.querySelector<HTMLDivElement>(
+			".editor-completion-detail",
+		);
+		if (existing) existing.hidden = !this.showCompletionDetails;
+		if (!this.showCompletionDetails) return;
+		const { context, version } = request;
 		void this.resolveItem(item, context)
 			.then((result) => {
 				if (
 					!this.valid(context, version) ||
 					this.widget.hidden ||
-					this.completions[this.index] !== item
+					this.completions[this.index] !== item ||
+					!this.showCompletionDetails
 				)
 					return;
 				let detail = this.widget.querySelector<HTMLDivElement>(
@@ -691,8 +726,12 @@ export class LanguageFeatures implements Disposable {
 				if (!detail) {
 					detail = this.widget.ownerDocument.createElement("div");
 					detail.className = "editor-completion-detail";
+					detail.tabIndex = -1;
+					detail.setAttribute("role", "region");
+					detail.setAttribute("aria-label", "Suggestion details");
 					this.widget.append(detail);
 				}
+				detail.hidden = false;
 				detail.replaceChildren(
 					renderDocumentation(
 						detail.ownerDocument,
@@ -771,21 +810,21 @@ export class LanguageFeatures implements Disposable {
 		);
 	}
 
-	offerSnippetChoices(choices: readonly string[]): void {
+	offerSnippetChoices(
+		choices: readonly string[],
+		selected: string,
+		accept: (text: string) => void,
+	): void {
 		const selection = this.host.selection();
 		this.popup.showChoices(
 			"snippet-choices",
 			choices.map((text) => ({
 				label: text,
-				run: () =>
-					this.host.accept({
-						label: text,
-						insertText: text,
-						from: selection.start,
-						to: selection.end,
-					}),
+				run: () => accept(text),
 			})),
 			selection.end,
+			false,
+			choices.indexOf(selected),
 		);
 	}
 
@@ -916,16 +955,37 @@ export class LanguageFeatures implements Disposable {
 			this.cancelRequests();
 			return;
 		}
+		if (
+			this.completionVisible &&
+			event.altKey &&
+			!event.ctrlKey &&
+			!event.metaKey &&
+			event.key === "ArrowRight"
+		)
+			return;
+		if (
+			event.key === "Escape" &&
+			this.completionVisible &&
+			event.target instanceof Element &&
+			event.target.closest(".editor-completion-detail")
+		) {
+			event.preventDefault();
+			event.stopImmediatePropagation();
+			this.host.input.focus({ preventScroll: true });
+			return;
+		}
 		const item = this.completions[this.index],
 			request = this.completionContext;
 		if (
 			!this.widget.hidden &&
 			item &&
 			request &&
+			event.target === this.host.input &&
 			!event.ctrlKey &&
 			!event.metaKey &&
 			!event.altKey &&
 			[...event.key].length === 1 &&
+			this.host.options().completionAcceptOnCommitCharacter &&
 			item.commitCharacters?.includes(event.key) &&
 			this.host.canEdit()
 		) {
@@ -973,7 +1033,11 @@ export class LanguageFeatures implements Disposable {
 			!this.widget.hidden &&
 			this.popup.choiceInput &&
 			event.key === "Tab" &&
-			(this.popup.mode !== "complete" || event.shiftKey)
+			!event.ctrlKey &&
+			!event.metaKey &&
+			!event.altKey &&
+			(this.popup.choiceInput !== this.host.input ||
+				(this.popup.mode === "complete" && event.shiftKey))
 		) {
 			this.close();
 			event.stopImmediatePropagation();
@@ -987,26 +1051,40 @@ export class LanguageFeatures implements Disposable {
 			!event.altKey &&
 			!event.shiftKey &&
 			this.choices.length &&
+			!(
+				this.popup.mode === "complete" &&
+				event.key === "Enter" &&
+				!this.host.options().completionAcceptOnEnter
+			) &&
 			[
 				"ArrowDown",
 				"ArrowUp",
 				"PageDown",
 				"PageUp",
+				...(this.popup.choiceInput === this.host.input
+					? ["Home", "End"]
+					: []),
 				"Enter",
 				"Tab",
 			].includes(event.key)
 		) {
 			event.preventDefault();
 			event.stopImmediatePropagation();
-			if (event.key === "Enter" || event.key === "Tab")
+			if (event.key === "Enter" || event.key === "Tab") {
+				const snippetTab =
+					event.key === "Tab" &&
+					this.popup.mode === "snippet-choices";
 				this.popup.acceptChoice(this.index);
-			else {
+				if (snippetTab) this.host.nextSnippet(false);
+			} else {
 				this.popup.moveChoice(
 					event.key as
 						| "ArrowDown"
 						| "ArrowUp"
 						| "PageDown"
-						| "PageUp",
+						| "PageUp"
+						| "Home"
+						| "End",
 				);
 				this.resolveActive();
 			}
@@ -1015,16 +1093,28 @@ export class LanguageFeatures implements Disposable {
 		if (event.target !== this.host.input) return;
 		if (
 			this.inlineSuggestions.active &&
-			(event.key === "Tab" ||
+			this.host.canEdit() &&
+			!event.shiftKey &&
+			!event.altKey &&
+			!event.metaKey &&
+			((!event.ctrlKey &&
+				event.key === "Tab" &&
+				this.host.options().inlineAcceptOnTab) ||
 				(event.ctrlKey && event.key === "ArrowRight"))
 		) {
 			event.preventDefault();
 			event.stopImmediatePropagation();
-			this.inlineSuggestions.accept(event.key !== "Tab");
+			this.inlineSuggestions.accept(event.key === "Tab" ? "all" : "word");
 			return;
 		}
 
-		if (event.key === "Tab" && this.host.nextSnippet(event.shiftKey)) {
+		if (
+			event.key === "Tab" &&
+			!event.ctrlKey &&
+			!event.metaKey &&
+			!event.altKey &&
+			this.host.nextSnippet(event.shiftKey)
+		) {
 			event.preventDefault();
 			event.stopImmediatePropagation();
 			return;

@@ -19,6 +19,7 @@ export interface DiffChange {
 }
 export interface DiffMove {
 	readonly id: number;
+	readonly edited?: boolean;
 	readonly originalStart: number;
 	readonly originalEnd: number;
 	readonly modifiedStart: number;
