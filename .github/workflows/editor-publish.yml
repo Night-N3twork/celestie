@@ -56,8 +56,11 @@ jobs:
           const [archive] = JSON.parse(readFileSync(join(process.env.RUNNER_TEMP, "editor-pack.json"), "utf8"));
           const packed = new Set(archive.files.map(({ path }) => path));
           const required = [
+            "LICENSE",
             "README.md",
             "THIRD_PARTY_NOTICES.md",
+            "build/generate-unicode-confusables.mjs",
+            "build/licenses/Unicode-3.0.txt",
             "dist/LICENSE",
             "dist/PRISM-LICENSE",
             "dist/UNICODE-LICENSE",

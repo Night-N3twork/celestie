@@ -25,7 +25,7 @@ await mkdir(distribution, { recursive: true });
 await normalizeDeclarationSpecifiers(fileURLToPath(distribution));
 await Promise.all([
 	writeFile(new URL("editor.css.d.ts", distribution), "export {};\n"),
-	copyFile(new URL("../../LICENSE", root), new URL("dist/LICENSE", root)),
+	copyFile(new URL("LICENSE", root), new URL("dist/LICENSE", root)),
 	copyFile(
 		require.resolve("prismjs/LICENSE"),
 		new URL("dist/PRISM-LICENSE", root),
